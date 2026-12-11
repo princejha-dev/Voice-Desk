@@ -2,9 +2,15 @@
 Test suite for knowledge document text extraction and chunking.
 Uses Python built-in unittest framework.
 """
+import sys
 import unittest
 import tempfile
 from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+for _p in (_ROOT, _ROOT / "apps" / "api"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from apps.api.app.workers.ingestion_worker import _chunk_text, _extract_text
 

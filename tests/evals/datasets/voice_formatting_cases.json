@@ -1,0 +1,33 @@
+{
+  "description": "Deterministic golden dataset for voice-readiness formatting and conciseness regressions.",
+  "cases": [
+    {
+      "id": "voice-01",
+      "expected": "Pro plan costs 99 dollars per month with 15 seats and priority chat.",
+      "actual": "Our Pro plan is 99 dollars per month and includes 15 seats, CRM sync, and priority chat support. Would you like help getting started?",
+      "expect_tts_clean": true,
+      "expect_concise": true
+    },
+    {
+      "id": "voice-02",
+      "expected": "Pro plan costs 99 dollars per month.",
+      "actual": "### Pricing Details\n- **Starter**: $29/mo\n- **Pro**: $99/mo\nVisit https://flowdesk.app/pricing for more info.",
+      "expect_tts_clean": false,
+      "expect_concise": true
+    },
+    {
+      "id": "voice-03",
+      "expected": "Full refunds are available within 30 days.",
+      "actual": "Sure! You can request a full refund within 30 days of purchase by reaching out to our billing team with your invoice number.",
+      "expect_tts_clean": true,
+      "expect_concise": true
+    },
+    {
+      "id": "voice-04",
+      "expected": "Full refunds are available within 30 days.",
+      "actual": "Sentence one explains our general philosophy on customer satisfaction and fairness in software billing. Sentence two describes how invoices are generated monthly on the first business day. Sentence three clarifies that prorated credits may apply in rare edge cases depending on account standing. Sentence four notes that refunds take five to seven business days to settle back onto your card. Sentence five adds that our billing team works Monday through Friday from nine to five. Sentence six reminds you to keep your invoice handy when calling back so we can verify your workspace quickly and efficiently.",
+      "expect_tts_clean": true,
+      "expect_concise": false
+    }
+  ]
+}

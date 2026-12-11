@@ -1,0 +1,169 @@
+{
+  "description": "Deterministic golden dataset for RAG retrieval, multi-agent sharing, deactivated doc exclusion, and tenant isolation.",
+  "documents": [
+    {
+      "id": "doc-pricing",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-uploader",
+      "status": "ready",
+      "title": "FlowDesk Pricing & Plans",
+      "assigned_agents": ["agent-sales", "agent-support"],
+      "chunks": [
+        {
+          "id": "chunk-pricing-1",
+          "chunk_index": 0,
+          "content": "FlowDesk Starter costs $29 per month and includes 3 team seats and email support. Pro costs $99 per month for 15 seats, CRM sync, and priority chat."
+        },
+        {
+          "id": "chunk-pricing-2",
+          "chunk_index": 1,
+          "content": "Enterprise plans include custom SLA guarantees, SOC2 Type II reports, dedicated onboarding, and volume discounts starting at $499 per month."
+        }
+      ]
+    },
+    {
+      "id": "doc-refunds",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-support",
+      "status": "ready",
+      "title": "Refund & Cancellation Policy",
+      "assigned_agents": ["agent-support", "agent-sales"],
+      "chunks": [
+        {
+          "id": "chunk-refund-1",
+          "chunk_index": 0,
+          "content": "Customers can request a full refund within 30 days of initial purchase by contacting billing support with their invoice number."
+        },
+        {
+          "id": "chunk-refund-2",
+          "chunk_index": 1,
+          "content": "Monthly subscriptions can be cancelled anytime from the workspace billing page with no cancellation fees or lock-in."
+        }
+      ]
+    },
+    {
+      "id": "doc-hr-internal",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-hr",
+      "status": "ready",
+      "title": "Internal Employee Leave Policy",
+      "assigned_agents": ["agent-hr"],
+      "chunks": [
+        {
+          "id": "chunk-hr-1",
+          "chunk_index": 0,
+          "content": "Full-time employees receive 20 paid time off days annually plus 10 public holidays. Submit leave requests 2 weeks in advance."
+        }
+      ]
+    },
+    {
+      "id": "doc-inactive",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "status": "archived",
+      "title": "Deprecated 2024 Legacy Pricing",
+      "assigned_agents": ["agent-sales"],
+      "chunks": [
+        {
+          "id": "chunk-inactive-1",
+          "chunk_index": 0,
+          "content": "Legacy lifetime promotion costs $9 one-time fee forever."
+        }
+      ]
+    },
+    {
+      "id": "doc-other-tenant",
+      "tenant_id": "tenant-globex",
+      "agent_id": "agent-sales",
+      "status": "ready",
+      "title": "Globex Secret Pricing",
+      "assigned_agents": ["agent-sales"],
+      "chunks": [
+        {
+          "id": "chunk-globex-1",
+          "chunk_index": 0,
+          "content": "Globex secret wholesale discount code is GLOBEX99 for 80 percent off."
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "rag-01",
+      "name": "assigned_agent_pricing_query",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "query": "How much does the Pro plan cost per month?",
+      "expected_doc_ids": ["doc-pricing"],
+      "expected_keywords": ["99", "Pro"],
+      "forbidden_keywords": ["Legacy", "GLOBEX99"],
+      "should_match": true
+    },
+    {
+      "id": "rag-02",
+      "name": "paraphrased_refund_policy",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "query": "Can I get my money back if I cancel within a month?",
+      "expected_doc_ids": ["doc-refunds"],
+      "expected_keywords": ["30 days", "refund"],
+      "forbidden_keywords": ["GLOBEX99"],
+      "should_match": true
+    },
+    {
+      "id": "rag-03",
+      "name": "enterprise_soc2_sla",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-support",
+      "query": "Do you offer SOC2 reports and custom SLA on Enterprise?",
+      "expected_doc_ids": ["doc-pricing"],
+      "expected_keywords": ["SOC2", "SLA"],
+      "forbidden_keywords": [],
+      "should_match": true
+    },
+    {
+      "id": "rag-04",
+      "name": "unassigned_agent_isolation",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "query": "How many paid time off days do employees get?",
+      "expected_doc_ids": [],
+      "expected_keywords": [],
+      "forbidden_keywords": ["20 paid time off", "employees"],
+      "should_match": false
+    },
+    {
+      "id": "rag-05",
+      "name": "inactive_doc_excluded",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "query": "Is there a legacy lifetime promotion for 9 dollars?",
+      "expected_doc_ids": [],
+      "expected_keywords": [],
+      "forbidden_keywords": ["Legacy lifetime promotion", "$9 one-time"],
+      "should_match": false
+    },
+    {
+      "id": "rag-06",
+      "name": "cross_tenant_isolation",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "query": "What is the Globex secret wholesale discount code?",
+      "expected_doc_ids": [],
+      "expected_keywords": [],
+      "forbidden_keywords": ["GLOBEX99", "Globex"],
+      "should_match": false
+    },
+    {
+      "id": "rag-07",
+      "name": "out_of_scope_query",
+      "tenant_id": "tenant-acme",
+      "agent_id": "agent-sales",
+      "query": "What is the weather forecast in Tokyo tomorrow?",
+      "expected_doc_ids": [],
+      "expected_keywords": [],
+      "forbidden_keywords": ["Pro", "refund"],
+      "should_match": false
+    }
+  ]
+}

@@ -5,6 +5,7 @@ tenant_id is taken from session_ctx — never from LLM arguments.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import uuid

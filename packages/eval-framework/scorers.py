@@ -97,6 +97,72 @@ def no_hallucination(expected: str, actual: str, forbidden_patterns: Optional[Li
 
 
 # ---------------------------------------------------------------------------
+# Voice-readiness & IR retrieval scorers (deterministic, Phase 1 CI)
+# ---------------------------------------------------------------------------
+
+def no_tts_markdown(expected: str, actual: str) -> float:
+    """Return 1.0 if *actual* is free of TTS-hostile formatting (markdown, bullets, raw URLs)."""
+    if not actual or not actual.strip():
+        return 0.0
+    tts_hostile_patterns = [
+        r"\*\*[^*]+\*\*",          # **bold**
+        r"(?m)^\s{0,3}#{1,6}\s+",   # # Markdown headings
+        r"(?m)^\s*[-*•]\s+",        # - or * bullet lists
+        r"(?m)^\s*\d+\.\s+",        # 1. numbered lists
+        r"`[^`]+`",                 # `inline code`
+        r"https?://\S+",            # raw URLs
+    ]
+    for pattern in tts_hostile_patterns:
+        if re.search(pattern, actual):
+            return 0.0
+    return 1.0
+
+
+def voice_conciseness(
+    expected: str,
+    actual: str,
+    max_words: int = 85,
+    max_sentences: int = 4,
+) -> float:
+    """Score spoken conciseness for voice agents; 1.0 when within word and sentence limits."""
+    text = (actual or "").strip()
+    if not text:
+        return 0.0
+    words = len(text.split())
+    sentences = len([s for s in re.split(r"[.!?]+", text) if s.strip()])
+
+    word_score = 1.0 if words <= max_words else max(0.0, 1.0 - (words - max_words) / max_words)
+    sent_score = 1.0 if sentences <= max_sentences else max(0.0, 1.0 - (sentences - max_sentences) / max_sentences)
+    return min(word_score, sent_score)
+
+
+def recall_at_k(expected_doc_ids: List[str], retrieved_doc_ids: List[str], k: int = 5) -> float:
+    """Return 1.0 if any expected document ID appears within the top-k retrieved IDs."""
+    if not expected_doc_ids:
+        return 1.0 if not retrieved_doc_ids else 0.0
+    top_k = set(retrieved_doc_ids[:k])
+    return 1.0 if any(doc_id in top_k for doc_id in expected_doc_ids) else 0.0
+
+
+def reciprocal_rank(expected_doc_ids: List[str], retrieved_doc_ids: List[str]) -> float:
+    """Return 1 / rank (1-indexed) of the first expected doc ID in retrieved_doc_ids, or 0.0."""
+    if not expected_doc_ids:
+        return 1.0 if not retrieved_doc_ids else 0.0
+    expected_set = set(expected_doc_ids)
+    for idx, doc_id in enumerate(retrieved_doc_ids, start=1):
+        if doc_id in expected_set:
+            return 1.0 / idx
+    return 0.0
+
+
+def mean_reciprocal_rank(per_query_ranks: List[float]) -> float:
+    """Compute Mean Reciprocal Rank (MRR) across queries."""
+    if not per_query_ranks:
+        return 0.0
+    return sum(per_query_ranks) / len(per_query_ranks)
+
+
+# ---------------------------------------------------------------------------
 # Composite scorer
 # ---------------------------------------------------------------------------
 
@@ -141,5 +207,13 @@ STRICT_SCORER = CompositeScorer(
         "exact_match": (exact_match, 0.5),
         "token_overlap": (token_overlap, 0.3),
         "keyword_coverage": (keyword_coverage, 0.2),
+    }
+)
+
+VOICE_READY_SCORER = CompositeScorer(
+    {
+        "no_tts_markdown": (no_tts_markdown, 0.4),
+        "voice_conciseness": (voice_conciseness, 0.3),
+        "keyword_coverage": (keyword_coverage, 0.3),
     }
 )

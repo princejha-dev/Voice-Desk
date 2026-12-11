@@ -1,6 +1,8 @@
 import asyncio
+import inspect
+import json
 import uuid
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, get_type_hints
 
 
 class EvalRunner:
@@ -165,3 +167,134 @@ Reply with ONLY a decimal number between 0.0 and 1.0 representing the quality sc
         if error:
             payload["error"] = error
         self.supabase.table("eval_runs").update(payload).eq("id", run_id).execute()
+
+
+def _python_type_to_json_schema(annotation: Any) -> str:
+    if annotation in (int,):
+        return "integer"
+    if annotation in (float,):
+        return "number"
+    if annotation in (bool,):
+        return "boolean"
+    return "string"
+
+
+def tools_to_openai_schemas(tools: List[Any]) -> List[Dict[str, Any]]:
+    """Convert LiveKit FunctionTool instances into OpenAI Chat Completions tool schemas."""
+    schemas: List[Dict[str, Any]] = []
+    for tool in tools:
+        info = getattr(tool, "info", None)
+        name = getattr(info, "name", None) or getattr(tool, "__name__", "unknown_tool")
+        description = getattr(info, "description", None) or (inspect.getdoc(tool) or "")
+
+        fn = getattr(tool, "__wrapped__", None) or getattr(tool, "func", None) or tool
+        properties: Dict[str, Any] = {}
+        required: List[str] = []
+        try:
+            sig = inspect.signature(fn)
+            hints = get_type_hints(fn)
+            for param_name, param in sig.parameters.items():
+                if param_name in ("self", "cls", "session_ctx", "kwargs"):
+                    continue
+                json_type = _python_type_to_json_schema(hints.get(param_name, str))
+                properties[param_name] = {"type": json_type}
+                if param.default is inspect.Parameter.empty:
+                    required.append(param_name)
+        except Exception:
+            pass
+
+        schemas.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description.strip(),
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                },
+            },
+        })
+    return schemas
+
+
+async def judge_interaction(
+    openai_client: Any,
+    user_message: str,
+    actual_response: str,
+    retrieved_context: str = "",
+    expected_facts: Optional[List[str]] = None,
+    forbidden_claims: Optional[List[str]] = None,
+    judge_model: str = "gpt-4o-mini",
+) -> Dict[str, Any]:
+    """Run a single structured JSON LLM-as-judge call returning granular pass/fail criteria."""
+    prompt = {
+        "user_message": user_message,
+        "retrieved_context": retrieved_context,
+        "actual_response": actual_response,
+        "expected_facts": expected_facts or [],
+        "forbidden_claims": forbidden_claims or [],
+        "instructions": (
+            "Score this voice agent interaction strictly. Return JSON with keys: "
+            "faithfulness (float 0..1), task_completed (float 0..1), "
+            "voice_conciseness (float 0..1), passed (bool), failure_reason (string, empty if passed)."
+        ),
+    }
+    response = await openai_client.chat.completions.create(
+        model=judge_model,
+        messages=[
+            {
+                "role": "system",
+                "content": "You are a strict regression evaluator for production voice AI agents. Output valid JSON only.",
+            },
+            {"role": "user", "content": json.dumps(prompt)},
+        ],
+        temperature=0.0,
+        max_tokens=250,
+        response_format={"type": "json_object"},
+    )
+    raw = response.choices[0].message.content or "{}"
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {
+            "faithfulness": 0.0,
+            "task_completed": 0.0,
+            "voice_conciseness": 0.0,
+            "passed": False,
+            "failure_reason": f"Invalid judge JSON: {raw[:120]}",
+        }
+
+    return {
+        "faithfulness": float(parsed.get("faithfulness", 0.0)),
+        "task_completed": float(parsed.get("task_completed", 0.0)),
+        "voice_conciseness": float(parsed.get("voice_conciseness", 0.0)),
+        "passed": bool(parsed.get("passed", False)),
+        "failure_reason": str(parsed.get("failure_reason", "")).strip(),
+    }
+
+
+def compare_with_baseline(
+    current: Dict[str, Any],
+    baseline: Dict[str, Any],
+    max_drop: float = 0.05,
+) -> Dict[str, Any]:
+    """Compare current aggregate metrics against a saved baseline report."""
+    regressions: List[str] = []
+    diffs: Dict[str, float] = {}
+    for metric, base_val in baseline.get("metrics", {}).items():
+        if metric not in current.get("metrics", {}):
+            continue
+        curr_val = float(current["metrics"][metric])
+        base_float = float(base_val)
+        delta = curr_val - base_float
+        diffs[metric] = round(delta, 4)
+        if delta < -max_drop:
+            regressions.append(
+                f"{metric} regressed from {base_float:.3f} to {curr_val:.3f} (delta {delta:+.3f})"
+            )
+    return {
+        "passed": len(regressions) == 0,
+        "diffs": diffs,
+        "regressions": regressions,
+    }
