@@ -10,7 +10,6 @@ import {
   BookOpen,
   MessageSquare,
   Activity,
-  FlaskConical,
   Wrench,
   Webhook,
   CreditCard,
@@ -42,7 +41,6 @@ const workspaceNav: NavItem[] = [
 ];
 
 const devNav: NavItem[] = [
-  { label: "Evaluations", href: "/dashboard/evaluations", icon: FlaskConical },
   { label: "Tools & Integrations", href: "/dashboard/tools", icon: Wrench },
   { label: "API & Webhooks", href: "/dashboard/api", icon: Webhook },
 ];

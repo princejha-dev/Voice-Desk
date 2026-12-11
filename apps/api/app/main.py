@@ -16,7 +16,6 @@ from app.modules.knowledge.router import router as knowledge_router
 from app.modules.tools.router import router as tools_router
 from app.modules.sessions.router import router as sessions_router
 from app.modules.monitoring.router import router as monitoring_router
-from app.modules.evaluations.router import router as evaluations_router
 from app.modules.billing.router import router as billing_router
 from app.modules.public.router import router as public_router
 
@@ -60,7 +59,6 @@ def create_app() -> FastAPI:
     app.include_router(tools_router, prefix=f"{prefix}/organizations", tags=["tools"])
     app.include_router(sessions_router, prefix=f"{prefix}/organizations", tags=["sessions"])
     app.include_router(monitoring_router, prefix=f"{prefix}/organizations", tags=["monitoring"])
-    app.include_router(evaluations_router, prefix=f"{prefix}/organizations", tags=["evaluations"])
     app.include_router(billing_router, prefix=f"{prefix}/organizations", tags=["billing"])
     app.include_router(public_router, prefix=f"{prefix}/public", tags=["public"])
 
