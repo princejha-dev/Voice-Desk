@@ -1,0 +1,80 @@
+name: Live LLM Regression Evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "OpenAI model to evaluate"
+        required: false
+        default: "gpt-4o-mini"
+  schedule:
+    - cron: "0 2 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "runtime/**"
+      - "packages/eval-framework/**"
+      - "tests/evals/**"
+
+jobs:
+  live-evals:
+    name: Live Tool, Faithfulness & Multi-Turn Evals
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check OPENAI_API_KEY secret
+        id: key_check
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::OPENAI_API_KEY secret is not configured in GitHub repository settings; skipping live LLM evals."
+          else
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python 3.11
+        if: steps.key_check.outputs.has_key == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            apps/api/requirements.txt
+            runtime/requirements.txt
+
+      - name: Install Python dependencies
+        if: steps.key_check.outputs.has_key == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/api/requirements.txt
+          pip install -r runtime/requirements.txt
+
+      - name: Run Phase 2 live regression evals vs baseline
+        if: steps.key_check.outputs.has_key == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python -m tests.evals.run_phase2_evals \
+            --live \
+            --model "${{ github.event.inputs.model || 'gpt-4o-mini' }}" \
+            --save-report \
+            --baseline tests/evals/baseline_report.json
+
+      - name: Publish eval summary to GitHub Actions
+        if: always() && steps.key_check.outputs.has_key == 'true'
+        run: |
+          if [ -f tests/evals/reports/latest_report.md ]; then
+            cat tests/evals/reports/latest_report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload eval report artifacts
+        if: always() && steps.key_check.outputs.has_key == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voicedesk-eval-reports
+          path: tests/evals/reports/
+          retention-days: 30

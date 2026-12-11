@@ -288,7 +288,10 @@ async def run_phase2_suite(
     }
 
 
-def format_markdown_report(report: Dict[str, Any]) -> str:
+def format_markdown_report(
+    report: Dict[str, Any],
+    baseline_diff: Optional[Dict[str, Any]] = None,
+) -> str:
     m = report["metrics"]
     lines = [
         "# VoiceDesk Phase 2 Regression Eval Report",
@@ -298,9 +301,18 @@ def format_markdown_report(report: Dict[str, Any]) -> str:
         f"- **Faithfulness:** `{m['faithfulness'] * 100:.1f}%`",
         f"- **Multi-Turn Completion:** `{m['multi_turn_completion'] * 100:.1f}%`",
         f"- **Avg Latency:** `{report['avg_latency_ms']:.1f} ms`",
-        "",
-        "## Failed Cases",
     ]
+    if baseline_diff is not None:
+        lines.extend(["", "## Baseline Comparison"])
+        for metric, delta in baseline_diff.get("diffs", {}).items():
+            lines.append(f"- `{metric}`: `{delta:+.4f}`")
+        if baseline_diff.get("regressions"):
+            for reg in baseline_diff["regressions"]:
+                lines.append(f"- **REGRESSION:** {reg}")
+        else:
+            lines.append("- No regressions beyond threshold.")
+
+    lines.extend(["", "## Failed Cases"])
     if not report["failures"]:
         lines.append("- None! All scenarios passed.")
     else:
@@ -314,6 +326,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--live", action="store_true", help="Run against live OpenAI API")
     parser.add_argument("--model", default="gpt-4o-mini", help="Model to evaluate")
     parser.add_argument("--save-report", action="store_true", help="Write JSON & MD report")
+    parser.add_argument("--baseline", default=None, help="Optional baseline JSON path for regression diff")
+    parser.add_argument("--max-drop", type=float, default=0.05, help="Maximum allowed metric drop vs baseline")
     args = parser.parse_args(argv)
 
     if not args.live:
@@ -334,7 +348,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     client = AsyncOpenAI(api_key=api_key)
     report = asyncio.run(run_phase2_suite(client, model=args.model))
-    md = format_markdown_report(report)
+
+    baseline_diff = None
+    if args.baseline and Path(args.baseline).exists():
+        baseline_data = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        baseline_diff = eval_runner.compare_with_baseline(report, baseline_data, max_drop=args.max_drop)
+        report["baseline_diff"] = baseline_diff
+
+    md = format_markdown_report(report, baseline_diff=baseline_diff)
     print(md)
 
     if args.save_report:
@@ -342,7 +363,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         (REPORTS_DIR / "latest_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         (REPORTS_DIR / "latest_report.md").write_text(md, encoding="utf-8")
 
-    return 0 if not report["failures"] else 1
+    regressed = bool(baseline_diff and not baseline_diff["passed"])
+    return 0 if (not report["failures"] and not regressed) else 1
 
 
 if __name__ == "__main__":

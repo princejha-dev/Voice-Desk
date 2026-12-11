@@ -1,0 +1,8 @@
+{
+  "model": "gpt-4o-mini",
+  "metrics": {
+    "tool_accuracy": 1.0,
+    "faithfulness": 0.9,
+    "multi_turn_completion": 1.0
+  }
+}

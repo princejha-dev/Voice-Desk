@@ -327,6 +327,10 @@ class TestPhase2ToolsAndEvals(unittest.TestCase):
         self.assertFalse(diff["passed"])
         self.assertEqual(len(diff["regressions"]), 1)
 
+        diff_md = format_markdown_report(report, baseline_diff=diff)
+        self.assertIn("Baseline Comparison", diff_md)
+        self.assertIn("REGRESSION:", diff_md)
+
 
 if __name__ == "__main__":
     unittest.main()
