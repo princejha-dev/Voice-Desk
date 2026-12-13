@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: str = ""  # 32-byte URL-safe base64 Fernet key
 
     # ── CORS ──────────────────────────────────────────────────────────────
-    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    CORS_ORIGINS: list[str] = ["http://localhost:3000", "https://voice-desk-bay-pi.vercel.app"]
 
     # ── Environment ───────────────────────────────────────────────────────
     ENV: Literal["dev", "staging", "prod"] = "dev"
