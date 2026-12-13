@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated
@@ -19,9 +20,11 @@ ALLOWED_MIME_TYPES = {
     "application/pdf",
     "text/plain",
     "text/markdown",
+    "text/x-markdown",
     "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
+ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md", ".doc", ".docx"}
 
 
 # ── Schemas ────────────────────────────────────────────────────────────────────
@@ -73,11 +76,15 @@ async def list_knowledge_documents(
         if d_id not in doc_agents_map:
             doc_agents_map[d_id] = []
         ag_data = a.get("agents")
+        if isinstance(ag_data, list):
+            ag_data = ag_data[0] if ag_data else None
+        if not isinstance(ag_data, dict):
+            ag_data = None
         if not ag_data and a.get("agent_id") in agent_names:
             ag_data = agent_names[a["agent_id"]]
         elif not ag_data and a.get("agent_id"):
             ag_data = {"id": a["agent_id"], "name": "Assigned Agent"}
-        if ag_data and not any(existing.get("id") == ag_data.get("id") for existing in doc_agents_map[d_id]):
+        if ag_data and ag_data.get("id") and not any(existing.get("id") == ag_data.get("id") for existing in doc_agents_map[d_id]):
             doc_agents_map[d_id].append(ag_data)
 
     for d in docs:
@@ -100,11 +107,21 @@ async def upload_knowledge_document(
     agent_id: str | None = None,
 ):
     """Upload a knowledge document and trigger background ingestion."""
-    if file.content_type not in ALLOWED_MIME_TYPES:
+    ext = Path(file.filename or "").suffix.lower()
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_MIME_TYPES and ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=f"Unsupported file type: {file.content_type}. Allowed: PDF, TXT, DOCX, MD",
         )
+    if content_type in ("", "application/octet-stream"):
+        content_type = {
+            ".pdf": "application/pdf",
+            ".md": "text/markdown",
+            ".txt": "text/plain",
+            ".doc": "application/msword",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }.get(ext, "text/plain")
 
     db = get_admin_client()
     doc_id = str(uuid.uuid4())
@@ -118,7 +135,7 @@ async def upload_knowledge_document(
             db.storage.from_(STORAGE_BUCKET).upload(
                 path=file_path,
                 file=file_bytes,
-                file_options={"content-type": file.content_type},
+                file_options={"content-type": content_type},
             )
         except Exception as upload_err:
             if "not found" in str(upload_err).lower() or "bucket" in str(upload_err).lower():
@@ -129,7 +146,7 @@ async def upload_knowledge_document(
                 db.storage.from_(STORAGE_BUCKET).upload(
                     path=file_path,
                     file=file_bytes,
-                    file_options={"content-type": file.content_type},
+                    file_options={"content-type": content_type},
                 )
             else:
                 raise upload_err
@@ -162,7 +179,7 @@ async def upload_knowledge_document(
         "tenant_id": org_id,
         "filename": file.filename,
         "file_path": file_path,
-        "mime_type": file.content_type,
+        "mime_type": content_type,
         "file_size": len(file_bytes),
         "status": "processing",
         "chunk_count": 0,
@@ -190,8 +207,18 @@ async def upload_knowledge_document(
             pass
 
     # Trigger background ingestion
-    from app.workers.ingestion_worker import ingest_document
-    background_tasks.add_task(ingest_document, doc_id, org_id, agent_id)
+    try:
+        from app.workers.ingestion_worker import ingest_document
+        background_tasks.add_task(ingest_document, doc_id, org_id, agent_id)
+    except Exception as exc:
+        db.table("knowledge_documents").update({
+            "status": "error",
+            "error_message": str(exc),
+        }).eq("id", doc_id).eq("tenant_id", org_id).execute()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Ingestion worker failed to initialize: {exc}",
+        ) from exc
 
     return {
         "document_id": doc_id,

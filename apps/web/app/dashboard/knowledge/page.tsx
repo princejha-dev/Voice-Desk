@@ -37,7 +37,9 @@ function formatBytes(bytes?: number) {
 
 function timeAgo(iso?: string) {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 export default function KnowledgePage() {
@@ -68,9 +70,13 @@ export default function KnowledgePage() {
 
   const { agents } = useAgents();
 
+  const safeRawDocs = Array.isArray(rawDocs) ? rawDocs : [];
+
   // Auto-poll if any document is processing
   useEffect(() => {
-    const hasProcessing = rawDocs.some((d) => d.status === "processing" || d.status === "pending");
+    const hasProcessing =
+      Array.isArray(rawDocs) &&
+      rawDocs.some((d) => d?.status === "processing" || d?.status === "pending");
     if (!hasProcessing) return;
     const interval = setInterval(() => {
       refetch();
@@ -78,15 +84,26 @@ export default function KnowledgePage() {
     return () => clearInterval(interval);
   }, [rawDocs, refetch]);
 
-  const docs = rawDocs.map((d: any) => ({
-    id: d.id as string,
-    filename: (d.filename as string) ?? (d.name as string) ?? "Document",
-    fileSize: (d.file_size as number) ?? (d.file_size_bytes as number) ?? 0,
-    chunks: (d.chunk_count as number) ?? 0,
-    status: (d.status as string) ?? "processing",
-    uploadedAt: d.created_at as string | undefined,
-    assignedAgents: (d.assigned_agents as any[]) || [],
-  }));
+  const docs = safeRawDocs
+    .filter((d): d is Record<string, any> => Boolean(d && typeof d === "object" && d.id))
+    .map((d) => {
+      const rawAssigned = Array.isArray(d.assigned_agents) ? d.assigned_agents : [];
+      const assignedAgents = rawAssigned
+        .filter((ag: any): ag is { id: string; name: string } => Boolean(ag && typeof ag === "object" && ag.id))
+        .map((ag: any) => ({
+          id: String(ag.id),
+          name: typeof ag.name === "string" && ag.name.trim() ? ag.name : "Assigned Agent",
+        }));
+      return {
+        id: String(d.id),
+        filename: String(d.filename ?? d.name ?? "Document"),
+        fileSize: Number(d.file_size ?? d.file_size_bytes ?? 0) || 0,
+        chunks: Number(d.chunk_count ?? 0) || 0,
+        status: String(d.status ?? "processing"),
+        uploadedAt: typeof d.created_at === "string" ? d.created_at : undefined,
+        assignedAgents,
+      };
+    });
 
   const filtered = docs.filter((d) => {
     const matchesSearch =
@@ -109,7 +126,7 @@ export default function KnowledgePage() {
         await upload(files[i]);
         succeeded++;
       } catch (err: any) {
-        toast.error(`Failed to upload ${files[i].name}: ${err.message}`);
+        toast.error(`Failed to upload ${files[i].name}: ${err?.message || "Upload failed"}`);
       }
     }
     setUploading(false);
@@ -298,6 +315,7 @@ export default function KnowledgePage() {
                 ) : (
                   filtered.map((doc) => {
                     const isActive = doc.status === "ready";
+                    const isError = doc.status === "error";
                     const isProcessing = doc.status === "processing" || doc.status === "pending";
                     return (
                       <TableRow key={doc.id} className="hover:bg-muted/20">
@@ -361,13 +379,15 @@ export default function KnowledgePage() {
                                 <Loader2 className="h-3 w-3 animate-spin" />
                                 Ingesting
                               </Badge>
+                            ) : isError ? (
+                              <Badge variant="destructive" className="text-xs py-0.5">Failed</Badge>
                             ) : isActive ? (
                               <Badge variant="success" className="text-xs py-0.5">Active</Badge>
                             ) : (
                               <Badge variant="secondary" className="text-xs py-0.5 text-muted-foreground">Deactivated</Badge>
                             )}
 
-                            {!isProcessing && (
+                            {!isProcessing && !isError && (
                               <Button
                                 variant="ghost"
                                 size="sm"

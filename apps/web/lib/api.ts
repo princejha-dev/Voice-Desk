@@ -29,8 +29,15 @@ export async function api<T = unknown>(
   });
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new ApiError(body.detail || "API error", res.status);
+    const body = await res.json().catch(() => ({ detail: res.statusText || `HTTP ${res.status}` }));
+    const rawDetail = body?.detail;
+    const message =
+      typeof rawDetail === "string"
+        ? rawDetail
+        : rawDetail
+        ? JSON.stringify(rawDetail)
+        : `API error (${res.status})`;
+    throw new ApiError(message, res.status);
   }
 
   if (res.status === 204) return undefined as T;
