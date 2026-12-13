@@ -156,9 +156,11 @@ export function Sidebar() {
       const supabase = createClient();
       await supabase.auth.signOut();
       toast.success("Signed out successfully");
-      router.push("/auth/login");
     } catch {
-      router.push("/auth/login");
+      // Redirect to login even if signOut call fails
+    } finally {
+      router.replace("/login");
+      router.refresh();
     }
   }
 
