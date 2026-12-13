@@ -63,6 +63,7 @@ def create_app() -> FastAPI:
     app.include_router(public_router, prefix=f"{prefix}/public", tags=["public"])
 
     @app.get("/health", tags=["health"])
+    @app.head("/health", tags=["health"])
     async def health():
         return {"status": "ok", "version": "1.0.0"}
 
