@@ -6,6 +6,8 @@ import {
   RoomAudioRenderer,
   useSession,
   SessionProvider,
+  useSessionContext,
+  useLocalParticipant,
   useAgent,
   BarVisualizer,
 } from "@livekit/components-react";
@@ -14,6 +16,7 @@ import { TokenSource } from "livekit-client";
 import { Button } from "@/components/ui/button";
 import { Mic, MicOff, PhoneOff, Phone } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface VoiceWidgetProps {
   /** LiveKit server URL */
@@ -74,7 +77,24 @@ function AgentView({
   onDisconnect?: () => void;
 }) {
   const agent = useAgent();
-  const [muted, setMuted] = useState(false);
+  const session = useSessionContext();
+  const { isMicrophoneEnabled, localParticipant } = useLocalParticipant({
+    room: session.room,
+  });
+  const [togglingMute, setTogglingMute] = useState(false);
+  const muted = !isMicrophoneEnabled;
+
+  async function handleToggleMute() {
+    if (!localParticipant || togglingMute) return;
+    setTogglingMute(true);
+    try {
+      await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not update microphone state");
+    } finally {
+      setTogglingMute(false);
+    }
+  }
 
   const stateLabel: Record<string, string> = {
     disconnected: "Disconnected",
@@ -98,11 +118,11 @@ function AgentView({
         ) : (
           <div className="flex h-full items-center justify-center">
             <div className="flex gap-1.5">
-              {[...Array(5)].map((_, i) => (
+              {[28, 48, 36, 54, 30].map((heightPx, i) => (
                 <div
                   key={i}
                   className="w-2 rounded-full bg-indigo-500/30"
-                  style={{ height: `${20 + Math.random() * 40}px` }}
+                  style={{ height: `${heightPx}px` }}
                 />
               ))}
             </div>
@@ -120,11 +140,14 @@ function AgentView({
         <Button
           variant="outline"
           size="icon"
+          disabled={togglingMute}
+          aria-pressed={muted}
+          title={muted ? "Unmute microphone" : "Mute microphone"}
           className={cn(
             "h-12 w-12 rounded-full border-gray-700 bg-gray-800 hover:bg-gray-700",
             muted && "bg-red-900/30 border-red-700 hover:bg-red-900/50"
           )}
-          onClick={() => setMuted(!muted)}
+          onClick={handleToggleMute}
         >
           {muted ? (
             <MicOff className="h-5 w-5 text-red-400" />

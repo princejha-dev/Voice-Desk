@@ -7,6 +7,8 @@ import {
   BarVisualizer,
   SessionProvider,
   useSession,
+  useSessionContext,
+  useLocalParticipant,
 } from "@livekit/components-react";
 import "@livekit/components-styles";
 import { TokenSource } from "livekit-client";
@@ -16,7 +18,24 @@ import { toast } from "sonner";
 
 function CallUI({ onDisconnect }: { onDisconnect: () => void }) {
   const agent = useAgent();
-  const [muted, setMuted] = useState(false);
+  const session = useSessionContext();
+  const { isMicrophoneEnabled, localParticipant } = useLocalParticipant({
+    room: session.room,
+  });
+  const [togglingMute, setTogglingMute] = useState(false);
+  const muted = !isMicrophoneEnabled;
+
+  async function handleToggleMute() {
+    if (!localParticipant || togglingMute) return;
+    setTogglingMute(true);
+    try {
+      await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not update microphone state");
+    } finally {
+      setTogglingMute(false);
+    }
+  }
 
   const stateColors: Record<string, string> = {
     connecting: "text-amber-400",
@@ -81,9 +100,11 @@ function CallUI({ onDisconnect }: { onDisconnect: () => void }) {
       {/* Controls */}
       <div className="flex items-center gap-4">
         <button
-          onClick={() => setMuted(!muted)}
+          onClick={handleToggleMute}
+          disabled={togglingMute}
+          aria-pressed={muted}
           className={cn(
-            "flex h-14 w-14 items-center justify-center rounded-full border-2 transition-all",
+            "flex h-14 w-14 items-center justify-center rounded-full border-2 transition-all disabled:opacity-60",
             muted
               ? "border-red-500 bg-red-900/30 text-red-400"
               : "border-gray-600 bg-gray-800 text-white hover:border-gray-500 hover:bg-gray-700"

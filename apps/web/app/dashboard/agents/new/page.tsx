@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { TemplatePicker } from "@/components/agents/template-picker";
 import { UploadZone } from "@/components/knowledge/upload-zone";
-import { VoiceCallButton } from "@/components/call/voice-widget";
+import { VoiceCallButton, VoiceWidget } from "@/components/call/voice-widget";
 import {
   ArrowLeft,
   ArrowRight,
@@ -122,6 +122,9 @@ export default function CreateAgentPage() {
   const [config, setConfig] = useState(defaultConfig);
   const [files, setFiles] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
+  const [startingTest, setStartingTest] = useState(false);
+  const [createdAgent, setCreatedAgent] = useState<{ id: string; slug: string; name: string } | null>(null);
+  const [testSession, setTestSession] = useState<{ token: string; livekitUrl: string; sessionId: string } | null>(null);
 
   function selectTemplate(id: string) {
     setTemplate(id);
@@ -167,14 +170,13 @@ export default function CreateAgentPage() {
     refetchDocs();
   }
 
-  async function handleCreate() {
+  async function persistAgentAndPublish(): Promise<{ id: string; slug: string; name: string }> {
     if (!orgId || !token) {
-      toast.error("Please sign in and ensure an organization is active.");
-      return;
+      throw new Error("Please sign in and ensure an organization is active.");
     }
-    setSaving(true);
-    try {
-      // 1. Create agent in draft
+
+    let targetAgent = createdAgent;
+    if (!targetAgent) {
       const agentRes = await api<{ agent: { id: string; slug: string; name: string } }>(
         `/api/v1/organizations/${orgId}/agents`,
         {
@@ -187,103 +189,160 @@ export default function CreateAgentPage() {
           token,
         }
       );
-      const newAgent = agentRes.agent;
+      targetAgent = agentRes.agent;
+      setCreatedAgent(targetAgent);
+    } else {
+      await api(`/api/v1/organizations/${orgId}/agents/${targetAgent.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: config.name,
+          description: config.personality,
+        }),
+        token,
+      });
+    }
 
-      // 2. Prepare structured tool configurations
-      const enabledToolsList = Object.entries(config.tools)
-        .filter(([_, enabled]) => enabled)
-        .map(([name]) => name);
+    // Prepare structured tool configurations
+    const enabledToolsList = Object.entries(config.tools)
+      .filter(([_, enabled]) => enabled)
+      .map(([name]) => name);
 
-      const toolsConfig = {
-        book_appointment: {
-          enabled: config.tools.book_appointment,
-          working_days: config.booking_days,
-          start_time: config.booking_start_time,
-          end_time: config.booking_end_time,
-          timezone: config.booking_timezone,
-          slot_duration_minutes: Number(config.booking_slot_duration) || 30,
-          services: config.booking_services.split(",").map((s) => s.trim()).filter(Boolean),
-        },
-        create_ticket: {
-          enabled: config.tools.create_ticket,
-          departments: config.ticket_departments.split(",").map((s) => s.trim()).filter(Boolean),
-          default_priority: config.ticket_priority,
-        },
-        request_callback: {
-          enabled: config.tools.request_callback,
-          sla_hours: Number(config.callback_sla_hours) || 4,
-        },
-        knowledge_search: {
-          enabled: config.tools.knowledge_search,
-          document_ids: selectedDocIds,
-        },
-      };
+    const toolsConfig = {
+      book_appointment: {
+        enabled: config.tools.book_appointment,
+        working_days: config.booking_days,
+        start_time: config.booking_start_time,
+        end_time: config.booking_end_time,
+        timezone: config.booking_timezone,
+        slot_duration_minutes: Number(config.booking_slot_duration) || 30,
+        services: config.booking_services.split(",").map((s) => s.trim()).filter(Boolean),
+      },
+      create_ticket: {
+        enabled: config.tools.create_ticket,
+        departments: config.ticket_departments.split(",").map((s) => s.trim()).filter(Boolean),
+        default_priority: config.ticket_priority,
+      },
+      request_callback: {
+        enabled: config.tools.request_callback,
+        sla_hours: Number(config.callback_sla_hours) || 4,
+      },
+      knowledge_search: {
+        enabled: config.tools.knowledge_search,
+        document_ids: selectedDocIds,
+      },
+    };
 
-      // 3. Save configured version
-      const versionRes = await api<{ id: string }>(
-        `/api/v1/organizations/${orgId}/agents/${newAgent.id}/versions`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            config: {
-              instructions: config.instructions,
-              greeting: config.greeting,
-              personality: config.personality,
-              llm: {
-                provider: config.llm_provider,
-                model: config.llm_model,
-                temperature: config.llm_temperature,
-              },
-              stt: {
-                provider: config.stt_provider,
-                model: config.stt_model,
-                language: config.stt_language,
-              },
-              tts: {
-                provider: config.tts_provider,
-                voice_id: "default",
-                voice_name: config.tts_voice,
-              },
-              tools: enabledToolsList,
-              enabled_tools: enabledToolsList,
-              tools_config: toolsConfig,
-              guardrails: {
-                refuse_off_topic: true,
-                require_knowledge_base: config.tools.knowledge_search,
-                offer_human_fallback: config.tools.request_callback,
-              },
+    // Save configured version
+    const versionRes = await api<{ id: string }>(
+      `/api/v1/organizations/${orgId}/agents/${targetAgent.id}/versions`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          config: {
+            instructions: config.instructions,
+            greeting: config.greeting,
+            personality: config.personality,
+            llm: {
+              provider: config.llm_provider,
+              model: config.llm_model,
+              temperature: config.llm_temperature,
             },
-          }),
-          token,
-        }
-      );
-
-      // 4. Assign authorized documents to agent
-      for (const docId of selectedDocIds) {
-        try {
-          await api(`/api/v1/organizations/${orgId}/knowledge/${docId}/assign`, {
-            method: "POST",
-            body: JSON.stringify({ agent_id: newAgent.id }),
-            token,
-          });
-        } catch {
-          // best-effort doc mapping
-        }
+            stt: {
+              provider: config.stt_provider,
+              model: config.stt_model,
+              language: config.stt_language,
+            },
+            tts: {
+              provider: config.tts_provider,
+              voice_id: "default",
+              voice_name: config.tts_voice,
+            },
+            tools: enabledToolsList,
+            enabled_tools: enabledToolsList,
+            tools_config: toolsConfig,
+            knowledge_base_ids: selectedDocIds,
+            guardrails: {
+              refuse_off_topic: true,
+              require_knowledge_base: config.tools.knowledge_search,
+              offer_human_fallback: config.tools.request_callback,
+            },
+          },
+        }),
+        token,
       }
+    );
 
-      // 5. Publish this version
-      await api(
-        `/api/v1/organizations/${orgId}/agents/${newAgent.id}/publish`,
-        {
+    // Assign authorized documents to agent
+    for (const docId of selectedDocIds) {
+      try {
+        await api(`/api/v1/organizations/${orgId}/knowledge/${docId}/assign`, {
           method: "POST",
-          body: JSON.stringify({ version_id: versionRes.id }),
+          body: JSON.stringify({ agent_id: targetAgent.id }),
           token,
-        }
-      );
+        });
+      } catch {
+        // best-effort doc mapping
+      }
+    }
 
+    // Publish this version so LiveKit workers can load active_version_id
+    await api(
+      `/api/v1/organizations/${orgId}/agents/${targetAgent.id}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify({ version_id: versionRes.id }),
+        token,
+      }
+    );
+
+    return targetAgent;
+  }
+
+  async function handleStartTestCall() {
+    if (!orgId || !token) {
+      toast.error("Please sign in and ensure an organization is active.");
+      return;
+    }
+    setStartingTest(true);
+    try {
+      const targetAgent = await persistAgentAndPublish();
+      const sessionRes = await api<{
+        session_id: string;
+        room_name: string;
+        token: string;
+        livekit_url: string;
+      }>(`/api/v1/organizations/${orgId}/agents/${targetAgent.id}/sessions`, {
+        method: "POST",
+        body: JSON.stringify({
+          participant_name: "Wizard Test User",
+          metadata: { source: "agent_wizard_test" },
+        }),
+        token,
+      });
+      setTestSession({
+        token: sessionRes.token,
+        livekitUrl: sessionRes.livekit_url,
+        sessionId: sessionRes.session_id,
+      });
+      toast.success("Connected to LiveKit test session!");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to start LiveKit test call");
+    } finally {
+      setStartingTest(false);
+    }
+  }
+
+  async function handleCreate() {
+    if (!orgId || !token) {
+      toast.error("Please sign in and ensure an organization is active.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const targetAgent = await persistAgentAndPublish();
       toast.success("Agent created and published successfully!");
-      if (newAgent.slug) {
-        router.push(`/c/${newAgent.slug}`);
+      if (targetAgent.slug) {
+        router.push(`/c/${targetAgent.slug}`);
       } else {
         router.push("/dashboard/agents");
       }
@@ -917,11 +976,25 @@ export default function CreateAgentPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <VoiceCallButton
-                  agentName={config.name || "Your Agent"}
-                  onStart={() => toast.info("Test mode — connect to LiveKit to test")}
-                  className="w-full"
-                />
+                {testSession ? (
+                  <VoiceWidget
+                    livekitUrl={testSession.livekitUrl}
+                    token={testSession.token}
+                    compact
+                    onDisconnect={() => {
+                      setTestSession(null);
+                      toast.info("Test call ended");
+                    }}
+                    className="w-full"
+                  />
+                ) : (
+                  <VoiceCallButton
+                    agentName={config.name || "Your Agent"}
+                    loading={startingTest}
+                    onStart={handleStartTestCall}
+                    className="w-full"
+                  />
+                )}
               </CardContent>
             </Card>
 
@@ -936,37 +1009,60 @@ export default function CreateAgentPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label>Shareable Link</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      readOnly
-                      value={`https://voicedesk.app/c/your-company`}
-                      className="bg-muted font-mono text-sm"
-                    />
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => {
-                        navigator.clipboard.writeText("https://voicedesk.app/c/your-company");
-                        toast.success("Copied!");
-                      }}
-                    >
-                      <Copy className="h-4 w-4" />
-                    </Button>
-                    <Button variant="outline" size="icon">
-                      <ExternalLink className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label>Embed Widget</Label>
-                  <Textarea
-                    readOnly
-                    value={`<script src="https://voicedesk.app/widget.js" data-agent="your-agent-id"></script>`}
-                    className="bg-muted font-mono text-xs h-16"
-                  />
-                </div>
+                {(() => {
+                  const origin = typeof window !== "undefined" ? window.location.origin : "https://voicedesk.app";
+                  const shareUrl = createdAgent?.slug
+                    ? `${origin}/c/${createdAgent.slug}`
+                    : `${origin}/c/${(config.name || "your-agent").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+                  const embedCode = `<script src="${origin}/widget.js" data-agent="${createdAgent?.id || "published-agent-id"}"></script>`;
+                  return (
+                    <>
+                      <div className="space-y-2">
+                        <Label>
+                          Shareable Link {!createdAgent && <span className="text-xs text-muted-foreground">(live after test or publish)</span>}
+                        </Label>
+                        <div className="flex gap-2">
+                          <Input
+                            readOnly
+                            value={shareUrl}
+                            className="bg-muted font-mono text-sm"
+                          />
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            onClick={() => {
+                              navigator.clipboard.writeText(shareUrl);
+                              toast.success("Copied!");
+                            }}
+                          >
+                            <Copy className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            disabled={!createdAgent?.slug}
+                            onClick={() => {
+                              if (createdAgent?.slug) {
+                                window.open(shareUrl, "_blank", "noopener,noreferrer");
+                              }
+                            }}
+                            title={createdAgent?.slug ? "Open public call page" : "Start a test call or publish first"}
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Embed Widget</Label>
+                        <Textarea
+                          readOnly
+                          value={embedCode}
+                          className="bg-muted font-mono text-xs h-16"
+                        />
+                      </div>
+                    </>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>
