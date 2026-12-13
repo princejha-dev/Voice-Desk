@@ -58,6 +58,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
+          export OPENAI_API_KEY="$(printf '%s' "$OPENAI_API_KEY" | tr -d '\r\n' | xargs)"
           python -m tests.evals.run_phase2_evals \
             --live \
             --model "${{ github.event.inputs.model || 'gpt-4o-mini' }}" \

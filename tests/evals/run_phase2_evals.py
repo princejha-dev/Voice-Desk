@@ -30,7 +30,7 @@ load_dotenv(ROOT_DIR / ".env")
 load_dotenv(ROOT_DIR / "apps" / "api" / ".env")
 load_dotenv(ROOT_DIR / "runtime" / ".env")
 
-from runtime.engine.agent_factory import DynamicVoiceAgent
+from runtime.engine.agent_factory import DynamicVoiceAgent, build_system_prompt
 from runtime.engine.context import SessionContext
 from runtime.tools.registry import get_tools_for_agent
 
@@ -61,50 +61,9 @@ def build_agent_prompt_and_schemas(config: dict) -> tuple[str, List[Dict[str, An
         session_id="00000000-0000-0000-0000-000000000003",
         agent_config=config,
     )
-    # Use DynamicVoiceAgent instruction assembly logic directly via tool rules
     tools = get_tools_for_agent(config, session_ctx)
     schemas = eval_runner.tools_to_openai_schemas(tools)
-
-    # Assemble instructions identically to DynamicVoiceAgent without needing live STT/TTS API keys
-    system_prompt: str = config.get("system_prompt") or "You are a helpful voice assistant."
-    tools_cfg = config.get("tools_config", {})
-    enabled_tools_list = config.get("tools", []) or config.get("enabled_tools", [])
-    rules = []
-
-    b_cfg = tools_cfg.get("book_appointment", {})
-    if "book_appointment" in enabled_tools_list or b_cfg.get("enabled"):
-        w_days = ", ".join(b_cfg.get("working_days", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]))
-        s_time = b_cfg.get("start_time", "09:00")
-        e_time = b_cfg.get("end_time", "17:00")
-        tz = b_cfg.get("timezone", "UTC")
-        services = ", ".join(b_cfg.get("services", ["Consultation", "Product Demo"]))
-        rules.append(
-            f"- APPOINTMENT BOOKING: You can only book appointments on {w_days} between {s_time} and {e_time} ({tz}). "
-            f"Available services: {services}. Always ask for customer's name, preferred date, and time. "
-            "Never agree to times or days outside this window; politely explain availability."
-        )
-    if "knowledge_search" in enabled_tools_list:
-        rules.append(
-            "- KNOWLEDGE BASE: You have access to the company's uploaded documents and knowledge base via the knowledge_search tool. "
-            "Whenever the caller asks any question about products, services, company data, documentation, pricing, or procedures, "
-            "you MUST immediately call knowledge_search to retrieve accurate information before answering. "
-            "Answer concisely based on the retrieved information and never invent facts."
-        )
-    t_cfg = tools_cfg.get("create_ticket", {})
-    if "create_ticket" in enabled_tools_list or t_cfg.get("enabled"):
-        depts = ", ".join(t_cfg.get("departments", ["Technical Support", "Billing", "General"]))
-        rules.append(
-            f"- SUPPORT TICKETS: You can file support tickets for departments: {depts}. "
-            "Always collect the issue details and give the caller their ticket reference."
-        )
-    c_cfg = tools_cfg.get("request_callback", {})
-    if "request_callback" in enabled_tools_list or c_cfg.get("enabled"):
-        rules.append(
-            "- CALLBACKS: When a caller requests a callback or human escalation, ask for their phone number and confirm the request."
-        )
-    if rules:
-        system_prompt += "\n\n### Operational Rules & Tool Boundaries\n" + "\n".join(rules)
-
+    system_prompt = build_system_prompt(config)
     return system_prompt, schemas
 
 
@@ -138,6 +97,7 @@ async def run_phase2_suite(
         tool_calls = getattr(msg, "tool_calls", None) or []
         called_tool = tool_calls[0].function.name if tool_calls else None
         raw_args = tool_calls[0].function.arguments if tool_calls else "{}"
+        actual_text = (getattr(msg, "content", None) or "").strip()
         try:
             parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
         except json.JSONDecodeError:
@@ -154,7 +114,7 @@ async def run_phase2_suite(
                 failure_reason = f"Missing required tool args: {missing_args}"
 
         if passed and case.get("must_mention_any"):
-            content = (getattr(msg, "content", None) or "").lower()
+            content = actual_text.lower()
             if not any(term.lower() in content for term in case["must_mention_any"]):
                 passed = False
                 failure_reason = f"Refusal response missing expected availability terms: {content[:120]}"
@@ -165,6 +125,7 @@ async def run_phase2_suite(
             "expected_tool": expected_tool,
             "actual_tool": called_tool,
             "args": parsed_args,
+            "actual_response": actual_text,
             "passed": passed,
             "failure_reason": failure_reason,
         })
@@ -338,7 +299,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Verified prompt length={len(prompt)} chars, tools={[s['function']['name'] for s in schemas]}")
         return 0
 
-    api_key = os.environ.get("OPENAI_API_KEY")
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip().strip('"').strip("'")
     if not api_key:
         print("ERROR: OPENAI_API_KEY is required for --live runs.", file=sys.stderr)
         return 2
@@ -346,7 +307,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     import asyncio
     from openai import AsyncOpenAI
 
-    client = AsyncOpenAI(api_key=api_key)
+    client = AsyncOpenAI(api_key=api_key, max_retries=4, timeout=45.0)
     report = asyncio.run(run_phase2_suite(client, model=args.model))
 
     baseline_diff = None
