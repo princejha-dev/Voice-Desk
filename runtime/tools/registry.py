@@ -12,6 +12,7 @@ from typing import Any, List
 from livekit.agents import llm
 
 from runtime.engine.context import SessionContext
+from runtime.telemetry.events import publish_session_event
 from runtime.tools.rag import knowledge_search
 from runtime.tools.booking import book_appointment
 from runtime.tools.tickets import create_ticket
@@ -24,6 +25,11 @@ logger = logging.getLogger(__name__)
 def _build_knowledge_tool(session_ctx: SessionContext):
     async def knowledge_search_tool(query: str) -> str:
         """Search the authorized knowledge base using semantic search to answer caller questions accurately."""
+        await publish_session_event(
+            "tool_called",
+            {"tool_name": "knowledge_search", "session_id": session_ctx.session_id, "agent_id": session_ctx.agent_id},
+            session_ctx.tenant_id,
+        )
         return await knowledge_search(query=query, session_ctx=session_ctx)
     return llm.function_tool(knowledge_search_tool)
 
@@ -45,6 +51,11 @@ def _build_booking_tool(session_ctx: SessionContext):
             service: Appointment service type requested.
             customer_phone: Optional phone number of the customer.
         """
+        await publish_session_event(
+            "tool_called",
+            {"tool_name": "book_appointment", "session_id": session_ctx.session_id, "agent_id": session_ctx.agent_id},
+            session_ctx.tenant_id,
+        )
         return await book_appointment(
             customer_name=customer_name,
             date=date,
@@ -69,6 +80,11 @@ def _build_ticket_tool(session_ctx: SessionContext):
             description: Detailed description of the issue.
             priority: Ticket priority (low, medium, high, urgent).
         """
+        await publish_session_event(
+            "tool_called",
+            {"tool_name": "create_ticket", "session_id": session_ctx.session_id, "agent_id": session_ctx.agent_id},
+            session_ctx.tenant_id,
+        )
         return await create_ticket(
             subject=subject,
             description=description,
@@ -91,6 +107,11 @@ def _build_callback_tool(session_ctx: SessionContext):
             reason: Optional reason or topic for the callback.
             customer_name: Optional customer name if provided.
         """
+        await publish_session_event(
+            "tool_called",
+            {"tool_name": "request_callback", "session_id": session_ctx.session_id, "agent_id": session_ctx.agent_id},
+            session_ctx.tenant_id,
+        )
         return await request_callback(
             phone_number=phone_number,
             reason=reason,

@@ -32,13 +32,13 @@ async def handle_room_started(event: dict[str, Any]) -> None:
     db.table("call_sessions").update({
         "status": "active",
         "started_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("livekit_room", room_name).execute()
+    }).eq("room_name", room_name).execute()
 
     logger.info("Room started: %s", room_name)
 
 
 async def handle_room_finished(event: dict[str, Any]) -> None:
-    """Mark session as ended when room finishes."""
+    """Mark session as completed when room finishes."""
     room = event.get("room", {})
     room_name = room.get("name", "")
     if not room_name:
@@ -46,9 +46,9 @@ async def handle_room_finished(event: dict[str, Any]) -> None:
 
     db = get_admin_client()
     db.table("call_sessions").update({
-        "status": "ended",
+        "status": "completed",
         "ended_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("livekit_room", room_name).eq("status", "active").execute()
+    }).eq("room_name", room_name).eq("status", "active").execute()
 
     logger.info("Room finished: %s", room_name)
 
@@ -128,13 +128,14 @@ async def process_webhook_event(event_type: str, event: dict[str, Any], tenant_i
         except Exception as exc:
             logger.exception("Error in event handler %s: %s", event_type, exc)
 
-    # Publish to monitoring Redis channel
+    # Publish to monitoring Redis channel in the same envelope as runtime/telemetry/events.py
     if tenant_id:
         channel = f"voicedesk:events:{tenant_id}"
         payload = {
-            "type": event_type,
-            "event": event,
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "event_type": event_type,
+            "tenant_id": tenant_id,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "data": event,
         }
         await _try_publish_redis(channel, payload)
 

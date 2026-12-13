@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.services.event_publisher import close_redis_connection, get_redis_connection
 from app.modules.auth.router import router as auth_router
 from app.modules.organizations.router import router as orgs_router
 from app.modules.agents.router import router as agents_router
@@ -28,6 +29,10 @@ async def lifespan(app: FastAPI):
     # Startup
     yield
     # Shutdown
+    try:
+        await close_redis_connection()
+    except Exception:
+        pass
 
 
 def create_app() -> FastAPI:
@@ -65,7 +70,14 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["health"])
     @app.head("/health", tags=["health"])
     async def health():
-        return {"status": "ok", "version": "1.0.0"}
+        redis_status = "offline"
+        try:
+            redis = await get_redis_connection()
+            if await redis.ping():
+                redis_status = "ok"
+        except Exception:
+            redis_status = "offline"
+        return {"status": "ok", "version": "1.0.0", "redis": redis_status}
 
     return app
 
