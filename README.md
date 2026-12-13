@@ -1,6 +1,10 @@
 # VoiceDesk — Multi-Tenant Voice AI SaaS Platform
 
-VoiceDesk is a production-grade, multi-tenant Voice AI platform that enables businesses to deploy intelligent voice agents for customer support, appointment booking, sales, and general-purpose business assistance. Built on top of LiveKit, Supabase, and modern LLM providers, VoiceDesk provides a complete control plane, runtime engine, and data layer for managing voice AI at scale.
+VoiceDesk is a multi-tenant Voice AI platform that enables businesses to build, configure, and deploy real-time voice agents for customer support, appointment booking, sales, and general business assistance. Built on **LiveKit**, **Supabase**, **Redis**, **FastAPI**, and **Next.js**, VoiceDesk separates control-plane management from real-time voice execution.
+
+<!-- Add your recorded demo GIF at docs/demo.gif and uncomment below:
+![VoiceDesk Demo](docs/demo.gif)
+-->
 
 ---
 
@@ -11,31 +15,30 @@ VoiceDesk follows a **three-layer architecture**:
 ```
 ┌─────────────────────────────────────────────────────┐
 │                   CONTROL PLANE                     │
-│  Next.js Dashboard  ·  FastAPI Management API       │
-│  Agent Builder  ·  Analytics  ·  Eval Framework     │
+│  Next.js 15 Dashboard  ·  FastAPI Management API    │
+│  Agent Studio  ·  Knowledge Base  ·  Monitoring     │
 ├─────────────────────────────────────────────────────┤
 │                   RUNTIME PLANE                     │
 │  LiveKit Agent Workers  ·  LLM Orchestration        │
-│  STT/TTS Pipeline  ·  Tool Execution  ·  RAG        │
+│  Deepgram STT / Cartesia & OpenAI TTS  ·  RAG/Tools │
 ├─────────────────────────────────────────────────────┤
 │                    DATA PLANE                       │
-│  Supabase (PostgreSQL + Auth + RLS)  ·  Redis       │
-│  pgvector Embeddings  ·  Usage Metering             │
+│  Supabase (PostgreSQL + Auth + RLS + Storage)       │
+│  pgvector Embeddings  ·  Redis Pub/Sub & Streams    │
 └─────────────────────────────────────────────────────┘
 ```
 
 ### Control Plane
-- **Web Dashboard** (`apps/web/`): Next.js 14+ app for agent configuration, analytics, knowledge management, and team settings.
-- **Management API** (`apps/api/`): FastAPI service handling CRUD operations, file uploads, evaluation runs, and billing.
+- **Web Dashboard** (`apps/web/`): Next.js 15 App Router dashboard for the 5-step Agent Wizard (with live LiveKit testing), Agent Studio, Knowledge Base management, Call Sessions, Tools Hub, and Live Monitoring.
+- **Management API** (`apps/api/app/modules/`): Modular FastAPI service handling auth, organizations, versioned agent publishing, document ingestion, tool records, LiveKit room/session orchestration, and monitoring WebSockets.
 
 ### Runtime Plane
-- **Agent Workers** (`runtime/`): LiveKit agent processes that handle real-time voice sessions, LLM inference, tool execution, and RAG retrieval.
-- **Background Workers**: Async tasks for document ingestion, embedding generation, evaluation execution, and usage aggregation.
+- **Voice Agent Workers** (`runtime/`): LiveKit Agents workers that run STT → LLM → TTS pipelines, enforce server-side `SessionContext` isolation, and execute tools (`knowledge_search`, `book_appointment`, `create_ticket`, `request_callback`, custom webhooks).
+- **Background Workers** (`apps/api/app/workers/`): Async workers for document chunking/embedding (`ingestion_worker.py`) and webhook event handling (`events_worker.py`).
 
-### Data Plane
-- **Supabase**: PostgreSQL with Row-Level Security (RLS) for strict multi-tenant data isolation, plus Supabase Auth for authentication.
-- **Redis**: Session state, rate limiting, caching, and pub/sub for real-time events.
-- **pgvector**: Vector similarity search for knowledge base RAG.
+### Data Plane & Telemetry
+- **Supabase**: PostgreSQL with Row-Level Security (RLS), `pgvector` embeddings (`search_knowledge` RPC), Supabase Auth, and Supabase Storage (`knowledge-documents`).
+- **Redis**: Tenant-scoped Pub/Sub (`voicedesk:events:{tenant_id}`) and Redis Streams (`voicedesk:events`, `voicedesk:session_events`) streaming live `session_started`, `tool_called`, and `session_ended` events from workers to the FastAPI WebSocket (`/api/v1/organizations/{org_id}/monitoring/live`) and dashboard.
 
 ---
 
@@ -44,41 +47,52 @@ VoiceDesk follows a **three-layer architecture**:
 ```
 voicedesk/
 ├── apps/
-│   ├── api/                    # FastAPI management API
+│   ├── api/                        # FastAPI management API
 │   │   ├── app/
-│   │   │   ├── main.py
-│   │   │   ├── routers/
-│   │   │   ├── services/
-│   │   │   └── middleware/
+│   │   │   ├── main.py             # FastAPI entry point & healthcheck
+│   │   │   ├── config.py           # Pydantic settings
+│   │   │   ├── dependencies.py     # Auth & TenantContext dependencies
+│   │   │   ├── modules/            # Feature routers (agents, auth, billing, deployments,
+│   │   │   │                       #   evaluations, knowledge, monitoring, organizations,
+│   │   │   │                       #   public, sessions, tools)
+│   │   │   ├── services/           # supabase.py, livekit_service.py, event_publisher.py, encryption.py
+│   │   │   └── workers/            # ingestion_worker.py, events_worker.py, eval_worker.py
 │   │   └── requirements.txt
-│   └── web/                    # Next.js dashboard
-│       ├── src/
+│   └── web/                        # Next.js 15 dashboard & public call UI
+│       ├── app/
+│       │   ├── (auth)/             # login, signup
+│       │   ├── c/[slug]/           # Public customer LiveKit call page
+│       │   └── dashboard/          # agents (list, new, [agentId]), knowledge, sessions,
+│       │                           #   monitoring, tools, api, billing, settings
+│       ├── components/             # agents/, call/, dashboard/, knowledge/, ui/
+│       ├── hooks/use-api.ts        # API data & mutation hooks
+│       ├── lib/                    # api.ts, types.ts, utils.ts, supabase/
 │       ├── package.json
-│       └── next.config.js
-├── runtime/                    # LiveKit agent runtime
-│   ├── entrypoint.py
-│   ├── agent/
-│   ├── tools/
+│       └── next.config.ts
+├── runtime/                        # LiveKit voice agent runtime worker
+│   ├── entrypoint.py               # Worker entrypoint & room/session lifecycle
+│   ├── engine/                     # agent_factory.py, config_loader.py, context.py, session_manager.py
+│   ├── providers/                  # llm.py (OpenAI/Anthropic), stt.py (Deepgram), tts.py (Cartesia/OpenAI)
+│   ├── telemetry/events.py         # Redis Pub/Sub session & tool telemetry
+│   ├── tools/                      # rag.py, booking.py, tickets.py, callback.py, webhook.py, registry.py
 │   └── requirements.txt
 ├── packages/
-│   ├── shared-schemas/         # Pydantic models shared across services
-│   ├── agent-config/           # Agent template definitions
-│   └── eval-framework/         # Evaluation runner and scorers
+│   ├── shared-schemas/schemas.py   # Shared Pydantic schemas
+│   ├── agent-config/templates.py   # Agent template definitions
+│   └── eval-framework/             # Offline/CI evaluation runner & voice/IR scorers
 ├── supabase/
-│   ├── migrations/             # Numbered SQL migrations
-│   └── seed.sql                # Demo seed data
-├── infrastructure/
-│   ├── docker/                 # Dockerfiles
-│   ├── docker-compose.yml      # Production compose
-│   └── docker-compose.dev.yml  # Development overrides
+│   ├── migrations/                 # Numbered SQL migrations (00001–00010)
+│   └── seed.sql                    # Demo seed data
 ├── tests/
-│   ├── unit/
-│   ├── integration/
-│   ├── tenant-isolation/       # RLS isolation tests
-│   └── evaluations/
-├── archive/                    # Archived original files
+│   ├── evals/                      # Phase 1 & 2 deterministic + live regression evals
+│   │   ├── datasets/               # Golden RAG, voice formatting & tool-routing datasets
+│   │   ├── run_phase2_evals.py     # Live LLM tool/faithfulness/multi-turn eval CLI
+│   │   └── baseline_report.json    # CI baseline thresholds
+│   └── test_*.py                   # Unit & integration tests (RAG, tools, chunking, Redis)
+├── .github/workflows/              # ci.yml (PR tests & tsc) and evals.yml (live LLM regression)
+├── infrastructure/                 # Dockerfile.api
+├── docker-compose.yml              # Multi-service compose stack (api, runtime, redis)
 ├── .env.example
-├── .gitignore
 └── README.md
 ```
 
@@ -87,60 +101,55 @@ voicedesk/
 ## Quick Start
 
 ### Prerequisites
-- Python 3.12+
-- Node.js 20+
-- Docker & Docker Compose
-- Supabase CLI (`npx supabase`)
-- pnpm (`corepack enable`)
+- Python 3.11+
+- Node.js 20+ (`npm`)
+- Docker & Docker Compose (optional, for Redis or containerized API/worker)
+- Supabase project (or Supabase CLI) & LiveKit Cloud / server credentials
 
-### 1. Clone and Configure
+### 1. Configure Environment
 
 ```bash
 git clone <repo-url> voicedesk
 cd voicedesk
 cp .env.example .env
-# Fill in your credentials in .env
+# Fill in Supabase, LiveKit, Redis, and AI provider keys in .env (plus apps/web/.env.local)
 ```
 
-### 2. Start Infrastructure
+### 2. Start Services
 
 ```bash
-# Start local Supabase + Redis
-docker compose -f infrastructure/docker-compose.dev.yml up -d
+# 1. Start Redis (if running locally via Docker)
+docker compose up -d redis
 
-# Run migrations
-npx supabase db push
-
-# Seed demo data
-npx supabase db reset --seed
-```
-
-### 3. Start Services
-
-```bash
-# API server
-cd apps/api && pip install -r requirements.txt
+# 2. FastAPI Management API (from repo root or apps/api)
+cd apps/api
+pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 
-# Web dashboard
-cd apps/web && pnpm install && pnpm dev
+# 3. LiveKit Voice Worker (from repo root)
+pip install -r runtime/requirements.txt
+python runtime/entrypoint.py dev
 
-# Agent runtime
-cd runtime && pip install -r requirements.txt
-python entrypoint.py start
+# 4. Next.js Web Dashboard
+cd apps/web
+npm install
+npm run dev
 ```
 
-### 4. Run Tests
+### 3. Run Tests & Regression Evals
 
 ```bash
-# Unit tests
-pytest tests/unit/
+# Unit tests, Redis telemetry checks, and deterministic Phase 1/2 evals (zero API cost)
+python -m unittest discover -s tests -v
 
-# Tenant isolation tests
-pytest tests/tenant-isolation/
+# Verify Phase 2 tool schemas & prompt assembly
+python -m tests.evals.run_phase2_evals
 
-# Evaluations
-pytest tests/evaluations/
+# Run live OpenAI tool-calling, faithfulness & multi-turn evals against baseline
+python -m tests.evals.run_phase2_evals --live --save-report --baseline tests/evals/baseline_report.json
+
+# Frontend TypeScript check
+cd apps/web && npx tsc --noEmit
 ```
 
 ---
@@ -152,17 +161,15 @@ pytest tests/evaluations/
 | `SUPABASE_URL` | Supabase project URL | Yes |
 | `SUPABASE_ANON_KEY` | Supabase anonymous/public key | Yes |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key (server-side only) | Yes |
-| `LIVEKIT_URL` | LiveKit Cloud or self-hosted URL | Yes |
+| `LIVEKIT_URL` | LiveKit Cloud or self-hosted WebSocket URL | Yes |
 | `LIVEKIT_API_KEY` | LiveKit API key | Yes |
 | `LIVEKIT_API_SECRET` | LiveKit API secret | Yes |
-| `OPENAI_API_KEY` | OpenAI API key for GPT models | Optional |
-| `ANTHROPIC_API_KEY` | Anthropic API key for Claude models | Optional |
-| `GEMINI_API_KEY` | Google Gemini API key | Optional |
-| `DEEPGRAM_API_KEY` | Deepgram STT/TTS API key | Optional |
+| `OPENAI_API_KEY` | OpenAI API key for LLM & embeddings | Yes |
+| `DEEPGRAM_API_KEY` | Deepgram STT API key | Yes |
 | `CARTESIA_API_KEY` | Cartesia TTS API key | Optional |
-| `ELEVENLABS_API_KEY` | ElevenLabs TTS API key | Optional |
-| `REDIS_URL` | Redis connection URL | Yes |
-| `ENCRYPTION_KEY` | 32-byte key for encrypting provider credentials | Yes |
+| `ANTHROPIC_API_KEY` | Anthropic API key for Claude models | Optional |
+| `REDIS_URL` | Redis connection URL (default `redis://localhost:6379`) | Yes |
+| `ENCRYPTION_KEY` | 32-byte Fernet key for provider credentials | Yes |
 
 ---
 
@@ -170,23 +177,21 @@ pytest tests/evaluations/
 
 VoiceDesk enforces strict tenant isolation at every layer:
 
-- **Database**: PostgreSQL Row-Level Security (RLS) policies ensure every query is scoped to the authenticated user's organization.
-- **Runtime**: Each voice session carries a `TenantContext` that restricts LLM context, knowledge retrieval, and tool execution to the owning tenant.
-- **API**: All endpoints extract and validate tenant identity from the authenticated session before any data access.
-- **Evaluation**: Isolation tests verify that cross-tenant data leakage is impossible.
+- **Database**: PostgreSQL Row-Level Security (RLS) policies scope data to the authenticated organization.
+- **Runtime**: `SessionContext` (`tenant_id`, `agent_id`, `version_id`, `session_id`) is parsed from server-signed LiveKit room metadata and injected into every RAG and tool call—never derived from LLM arguments.
+- **API**: FastAPI dependencies validate JWTs and organization membership (`TenantContext`) before data access.
+- **Telemetry**: Redis channels are scoped per tenant (`voicedesk:events:{tenant_id}`).
 
 ---
 
 ## Agent Templates
 
-VoiceDesk ships with pre-built agent templates:
-
 | Template | Use Case | Default Tools |
 |---|---|---|
-| Customer Support | Handle inbound support calls | `lookup_order`, `create_ticket`, `transfer_call` |
-| Appointment Booking | Schedule appointments | `check_availability`, `create_booking`, `send_confirmation` |
-| Sales Assistant | Qualify leads, answer product questions | `lookup_product`, `check_pricing`, `schedule_demo` |
-| Business Assistant | General-purpose voice assistant | `search_knowledge`, `take_note`, `request_callback` |
+| Customer Support | Handle inbound support inquiries | `knowledge_search`, `create_ticket`, `request_callback` |
+| Appointment Booking | Schedule appointments with business-hour guards | `knowledge_search`, `book_appointment`, `request_callback` |
+| Sales Assistant | Answer product questions & book demos | `knowledge_search`, `book_appointment`, `request_callback` |
+| Business Assistant | General receptionist & inquiry routing | `knowledge_search`, `request_callback` |
 
 ---
 
